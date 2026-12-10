@@ -1,0 +1,324 @@
+openapi: 3.1.0
+
+info:
+  title: Hospital API
+  version: 1.0.0
+  description: |
+    Запись к врачу. Приём длится 15 минут и начинается в :00, :15, :30 или :45.
+    К одному врачу на одно время может быть только одна активная заявка.
+
+servers:
+  - url: http://localhost:8080
+    description: Локальный запуск
+
+tags:
+  - name: Appointments
+    description: Управление заявками на приём к врачу
+
+paths:
+  /appointments:
+    post:
+      tags:
+        - Appointments
+      operationId: createAppointment
+      summary: Записаться к врачу
+      description: |
+        Создаёт заявку со статусом ACTIVE.
+        Если клиент не дождался ответа и повторил такой же запрос, сервис вернёт 409
+        (slot-already-taken): первая заявка уже занимает это время. Чтобы узнать,
+        создалась ли заявка, клиент может найти её через GET /appointments?status=ACTIVE.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointment'
+            example:
+              doctorId: 1
+              date: "2026-12-15"
+              time: "16:15"
+              patientEmail: ivan@example.com
+      responses:
+        '201':
+          description: Заявка создана
+          headers:
+            Location:
+              description: Адрес созданной заявки
+              schema:
+                type: string
+                examples: [/appointments/42]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Appointments
+      operationId: listAppointments
+      summary: Найти заявки
+      description: |
+        Заявки идут по возрастанию номера (id).
+        Чтобы получить следующую страницу, передайте nextCursor из ответа в параметр cursor.
+        Если nextCursor равен null, это последняя страница.
+      parameters:
+        - name: status
+          in: query
+          description: Если не указан, вернутся заявки с любым статусом
+          schema:
+            $ref: '#/components/schemas/AppointmentStatus'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: cursor
+          in: query
+          description: Значение nextCursor из предыдущего ответа
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Страница заявок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /appointments/{id}:
+    get:
+      tags:
+        - Appointments
+      operationId: getAppointment
+      summary: Посмотреть заявку
+      description: Отменённую заявку тоже можно прочитать, у неё статус CANCELLED.
+      parameters:
+        - $ref: '#/components/parameters/AppointmentId'
+      responses:
+        '200':
+          description: Текущее состояние заявки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /appointments/{id}/cancellations:
+    post:
+      tags:
+        - Appointments
+      operationId: cancelAppointment
+      summary: Отменить заявку
+      description: После отмены время у врача снова свободно. Повторная отмена даёт 409.
+      parameters:
+        - $ref: '#/components/parameters/AppointmentId'
+      responses:
+        '200':
+          description: Заявка со статусом CANCELLED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  parameters:
+    AppointmentId:
+      name: id
+      in: path
+      required: true
+      description: Номер заявки
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        examples: [42]
+
+  schemas:
+    AppointmentStatus:
+      type: string
+      enum: [ACTIVE, CANCELLED]
+
+    CreateAppointment:
+      type: object
+      required: [doctorId, date, time, patientEmail]
+      properties:
+        doctorId:
+          type: integer
+          format: int64
+          examples: [1]
+        date:
+          type: string
+          format: date
+          description: Дата в формате год-месяц-день
+          examples: ["2026-12-15"]
+        time:
+          type: string
+          description: Время начала приёма, минуты только 00, 15, 30 или 45
+          pattern: '^([01][0-9]|2[0-3]):(00|15|30|45)$'
+          examples: ["16:15"]
+        patientEmail:
+          type: string
+          format: email
+          examples: [ivan@example.com]
+
+    Appointment:
+      type: object
+      required: [id, doctorId, date, time, patientEmail, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+          examples: [42]
+        doctorId:
+          type: integer
+          format: int64
+          examples: [1]
+        date:
+          type: string
+          format: date
+          examples: ["2026-12-15"]
+        time:
+          type: string
+          examples: ["16:15"]
+        patientEmail:
+          type: string
+          format: email
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+
+    AppointmentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        nextCursor:
+          type: [string, "null"]
+          description: Курсор для следующей страницы. null значит, что страниц больше нет.
+
+    Problem:
+      type: object
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          description: По этому полю клиент отличает причины ошибки
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Неверные данные
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            validation:
+              summary: Нет обязательного поля или неверный формат
+              value:
+                type: /problems/validation-error
+                title: Validation error
+                status: 400
+                detail: "Поле time должно быть в формате HH:mm, минуты 00, 15, 30 или 45"
+                instance: /appointments
+            slotInPast:
+              summary: Время уже прошло
+              value:
+                type: /problems/slot-in-past
+                title: Time has already passed
+                status: 400
+                detail: Нельзя записаться на время, которое уже прошло
+                instance: /appointments
+
+    NotFound:
+      description: Врач или заявка не найдены
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            doctorNotFound:
+              value:
+                type: /problems/doctor-not-found
+                title: Doctor not found
+                status: 404
+                detail: Врач с номером 99 не найден
+                instance: /appointments
+            appointmentNotFound:
+              value:
+                type: /problems/appointment-not-found
+                title: Appointment not found
+                status: 404
+                detail: Заявка с номером 42 не найдена
+                instance: /appointments/42
+
+    Conflict:
+      description: Время занято или заявка уже отменена
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            slotTaken:
+              value:
+                type: /problems/slot-already-taken
+                title: Slot is already taken
+                status: 409
+                detail: Врач уже занят в это время
+                instance: /appointments
+            alreadyCancelled:
+              value:
+                type: /problems/appointment-already-cancelled
+                title: Appointment is already cancelled
+                status: 409
+                detail: Заявка 42 уже отменена
+                instance: /appointments/42/cancellations
+
+    InternalError:
+      description: Внутренний сбой. Подробности исключения только в журнале сервера.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: Внутренняя ошибка сервиса
+            instance: /appointments
